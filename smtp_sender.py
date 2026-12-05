@@ -18,6 +18,7 @@ import re
 import smtplib
 import ssl
 from email.mime.application import MIMEApplication
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
@@ -47,10 +48,13 @@ def _strip_markdown(text: str) -> str:
 
 def _build_message(from_name: str, from_addr: str, to_addr: str,
                    subject: str, body_text: str,
-                   attachments: list[dict] | None = None) -> MIMEMultipart:
+                   attachments: list[dict] | None = None,
+                   inline_image: dict | None = None) -> MIMEMultipart:
     """Build a MIME message: text (plain + HTML) plus optional attachments.
 
     `attachments` is a list of {"name": "file.pdf", "data": b"..."} dicts.
+    `inline_image` is {"name": ..., "data": bytes} — embedded at the TOP of the
+    email body so recipients see the photo above the text.
     """
     msg = MIMEMultipart("mixed")
     body_part = MIMEMultipart("alternative")
@@ -58,12 +62,33 @@ def _build_message(from_name: str, from_addr: str, to_addr: str,
 
     # HTML part (bold/italic/underline actually render)
     html_body = _markdown_to_html(body_text)
+    if inline_image and inline_image.get("data"):
+        cid = inline_image.get("cid") or inline_image.get("name") or "photo.png"
+        html_body = (
+            f'<img src="cid:{cid}" style="display:block; max-width:100%; '
+            f'height:auto; margin-bottom:16px;" alt="photo">{html_body}'
+        )
     html = (
         '<html><body style="font-family: Arial, sans-serif; font-size: 14px; '
         f'line-height: 1.6;">{html_body}</body></html>'
     )
     body_part.attach(MIMEText(html, "html", "utf-8"))
-    msg.attach(body_part)
+
+    if inline_image and inline_image.get("data"):
+        # related part so <img src="cid:..."> resolves inside this message
+        related = MIMEMultipart("related")
+        related.attach(body_part)
+        data, name = inline_image["data"], inline_image.get("name") or "photo.png"
+        ctype, _ = mimetypes.guess_type(name)
+        maintype, _, subtype = (ctype or "image/png").partition("/")
+        image_part = MIMEImage(data, _subtype=subtype, Name=name)
+        image_part.add_header("Content-ID",
+                              f"<{inline_image.get('cid') or inline_image.get('name') or 'photo.png'}>")
+        image_part.add_header("Content-Disposition", "inline", filename=name)
+        related.attach(image_part)
+        msg.attach(related)
+    else:
+        msg.attach(body_part)
 
     # Attachments (PDFs etc.) — same files go to every recipient
     for att in attachments or []:
@@ -245,11 +270,12 @@ class SmtpSession:
         return self.server
 
     def send(self, from_name: str, to_addr: str, subject: str, body_text: str,
-             attachments: list[dict] | None = None) -> bytes:
+             attachments: list[dict] | None = None,
+             inline_image: dict | None = None) -> bytes:
         if self.server is None:
             raise smtplib.SMTPServerDisconnected("Not connected")
         msg = _build_message(from_name or self.username, self.username, to_addr,
-                             subject, body_text, attachments)
+                             subject, body_text, attachments, inline_image)
         self.server.sendmail(self.username, [to_addr], msg.as_string())
         return msg.as_string().encode("utf-8")
 
@@ -273,7 +299,9 @@ class SmtpSession:
 def send_email(host: str, port: int, username: str, password: str,
                from_name: str, to_addr: str, subject: str, body_text: str,
                attachments: list[dict] | None = None,
+               inline_image: dict | None = None,
                timeout: int = 30) -> None:
     """Send one email. Raises an exception on failure so the agent can log it."""
     with SmtpSession(host, port, username, password, timeout) as session:
-        session.send(from_name, to_addr, subject, body_text, attachments)
+        session.send(from_name, to_addr, subject, body_text, attachments,
+                       inline_image)

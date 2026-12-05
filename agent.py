@@ -113,13 +113,15 @@ def run_campaign(companies: list[dict], subject_tpl: str, body_tpl: str,
                  from_name: str = "", openrouter_key: str = "",
                  openrouter_model: str = "", use_ai: bool = True,
                  delay: float = 1.0, attachments: list[dict] | None = None,
-                 imap_host: str = "", progress_cb=None) -> list[dict]:
+                 imap_host: str = "", inline_image: dict | None = None,
+                 progress_cb=None) -> list[dict]:
     """Run the campaign over all companies.
 
     progress_cb(current, total, result) is called after each company.
     attachments: optional list of {"name": ..., "data": bytes} sent with every email.
     imap_host: if set, a copy of each sent email is saved to the mailbox's
     Sent folder via IMAP (so it shows in webmail too).
+    inline_image: optional {"name": ..., "data": bytes} photo embedded at top.
     Returns a list of result dicts: {company, email, status, detail}.
     Status is one of: sent, skipped (already sent), failed.
     """
@@ -195,7 +197,7 @@ def run_campaign(companies: list[dict], subject_tpl: str, body_tpl: str,
 
                 # --- Send this company its own separate email
                 raw_message = session.send(from_name, email, subject, body,
-                                           attachments)
+                                           attachments, inline_image)
 
                 # --- Save a copy to the webmail Sent folder (optional)
                 if imap_host.strip():

@@ -189,6 +189,14 @@ with tab_send:
                        "may reject it. Consider fewer or smaller files.")
         attachments = [{"name": f.name, "data": f.getvalue()} for f in uploaded_pdfs]
 
+    uploaded_photo = st.file_uploader(
+        "Photo to show on top of every email (optional)",
+        type=["jpg", "jpeg", "png"], accept_multiple_files=False)
+    inline_image = None
+    if uploaded_photo:
+        inline_image = {"name": uploaded_photo.name, "data": uploaded_photo.getvalue()}
+        st.caption(f"🖼️ Photo will appear above the email text: {uploaded_photo.name}")
+
     # Step 3 — preview
     st.subheader("3️⃣ Preview")
     if st.button("👀 Generate preview for the first company",
@@ -215,7 +223,19 @@ with tab_send:
         # rendered — the same conversion used for the actual sent email).
         from smtp_sender import _markdown_to_html
         st.markdown("##### ✉️ How the email will look:")
-        st.markdown(_markdown_to_html(p_body), unsafe_allow_html=True)
+        if inline_image:
+            import base64
+            b64 = base64.b64encode(inline_image["data"]).decode()
+            ext = inline_image["name"].split(".")[-1].lower()
+            mime = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png"}.get(ext, "png")
+            p_body_img = (
+                f'<img src="data:image/{mime};base64,{b64}" '
+                f'style="display:block; max-width:100%; height:auto; '
+                f'margin-bottom:16px;" alt="photo">{p_body}'
+            )
+            st.markdown(_markdown_to_html(p_body_img), unsafe_allow_html=True)
+        else:
+            st.markdown(_markdown_to_html(p_body), unsafe_allow_html=True)
         with st.expander("Show raw text (what you typed)"):
             st.text(p_body)
 
@@ -253,7 +273,8 @@ with tab_send:
                 from_name=sender_name,
                 openrouter_key=openrouter_key, openrouter_model=openrouter_model,
                 use_ai=use_ai, attachments=attachments,
-                imap_host=imap_host, progress_cb=on_progress,
+                imap_host=imap_host, inline_image=inline_image,
+                progress_cb=on_progress,
             )
             progress.progress(1.0, text="Done!")
 
